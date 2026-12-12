@@ -49,6 +49,26 @@ export default function AdminPanel() {
   const [attemptAnswers, setAttemptAnswers] = useState([])
 
   // Modal de Criação de Novo Usuário
+  // Janela de confirmação/aviso própria do painel. Substitui confirm(),
+  // prompt() e alert(), que alguns navegadores (como o integrado do app)
+  // bloqueiam ou respondem "Cancelar" sozinhos.
+  const [dialogo, setDialogo] = useState(null)
+  const [dialogoSenha, setDialogoSenha] = useState('')
+  const abrirDialogo = (opcoes) => new Promise(resolve => {
+    setDialogoSenha('')
+    setDialogo({ ...opcoes, resolve })
+  })
+  const fecharDialogo = (valor) => {
+    dialogo?.resolve(valor)
+    setDialogo(null)
+  }
+  const pedirConfirmacao = (titulo, mensagem, textoBotao = 'Confirmar', perigo = true) =>
+    abrirDialogo({ tipo: 'confirmar', titulo, mensagem, textoBotao, perigo })
+  const pedirSenha = (titulo, mensagem) =>
+    abrirDialogo({ tipo: 'senha', titulo, mensagem, textoBotao: 'Salvar senha' })
+  const avisar = (titulo, mensagem) =>
+    abrirDialogo({ tipo: 'aviso', titulo, mensagem, textoBotao: 'OK' })
+
   const [showCreateUserModal, setShowCreateUserModal] = useState(false)
   const [newUserForm, setNewUserForm] = useState({
     nome: '',
@@ -442,7 +462,12 @@ export default function AdminPanel() {
   }
 
   const handleDeleteSimulado = async (id) => {
-    if (!confirm('Deseja realmente excluir este simulado e todas as suas questões?')) return
+    const ok = await pedirConfirmacao(
+      'Excluir simulado',
+      'Deseja realmente excluir este simulado e todas as suas questões?',
+      'Excluir'
+    )
+    if (!ok) return
     try {
       const pdfPath = simulados.find(s => s.id === id)?.pdf_path
       await supabase.from('simulados').delete().eq('id', id)
@@ -564,18 +589,14 @@ export default function AdminPanel() {
   }
 
   const handleDefinirSenha = async (u) => {
-    const senha = window.prompt(`Nova senha para "${u.nome}" (mínimo 8 caracteres):`)
-    if (senha === null) return
-    if (senha.length < 8) {
-      alert('A senha precisa ter pelo menos 8 caracteres.')
-      return
-    }
+    const senha = await pedirSenha('Nova senha', `Digite a nova senha de "${u.nome}" (mínimo 8 caracteres).`)
+    if (!senha) return
     try {
       setLoading(true)
       await gerenciarUsuarios({ acao: 'definir_senha', perfil_id: u.id, senha })
-      alert(`Senha de "${u.nome}" alterada. Passe a nova senha para a pessoa.`)
+      await avisar('Senha alterada', `Senha de "${u.nome}" alterada. Passe a nova senha para a pessoa.`)
     } catch (err) {
-      alert('Erro ao alterar a senha: ' + err.message)
+      await avisar('Erro', 'Erro ao alterar a senha: ' + err.message)
     } finally {
       setLoading(false)
     }
@@ -583,21 +604,21 @@ export default function AdminPanel() {
 
   const handleDeleteUser = async (userToDelete) => {
     if (userToDelete.id === profile?.id) {
-      alert('Você não pode remover a sua própria conta de administrador em uso!')
+      await avisar('Não permitido', 'Você não pode remover a sua própria conta de administrador em uso!')
       return
     }
 
-    const confirmMsg = `Deseja realmente excluir permanentemente a conta de "${userToDelete.nome}" (${userToDelete.email})?\n\nEsta ação excluirá o login, o histórico de tentativas, notas e saldo de moedas deste usuário.`
-    if (!window.confirm(confirmMsg)) return
+    const confirmMsg = `Deseja realmente excluir permanentemente a conta de "${userToDelete.nome}"${userToDelete.email ? ` (${userToDelete.email})` : ''}?\n\nEsta ação excluirá o login, o histórico de tentativas, notas e saldo de moedas deste usuário. Não dá para desfazer.`
+    if (!(await pedirConfirmacao('Excluir usuário', confirmMsg, 'Excluir'))) return
 
     try {
       setLoading(true)
       await gerenciarUsuarios({ acao: 'excluir', perfil_id: userToDelete.id })
-      alert(`Usuário "${userToDelete.nome}" removido com sucesso!`)
       await loadAllData()
+      await avisar('Usuário removido', `Usuário "${userToDelete.nome}" removido com sucesso!`)
     } catch (err) {
       console.error('Erro ao remover usuário:', err)
-      alert('Erro ao remover usuário: ' + (err.message || String(err)))
+      await avisar('Erro', 'Erro ao remover usuário: ' + (err.message || String(err)))
     } finally {
       setLoading(false)
     }
@@ -607,7 +628,13 @@ export default function AdminPanel() {
   // 3. LIBERAÇÃO DE NOVA TENTATIVA PARA O ALUNO
   // --------------------------------------------------------------------------
   const handleAllowRetake = async (attemptId, studentName) => {
-    if (!confirm(`Deseja liberar uma nova tentativa para o aluno ${studentName}?`)) return
+    const ok = await pedirConfirmacao(
+      'Liberar nova tentativa',
+      `Deseja liberar uma nova tentativa para o aluno ${studentName}?`,
+      'Liberar',
+      false
+    )
+    if (!ok) return
     try {
       await supabase
         .from('tentativas_simulado')
@@ -2057,6 +2084,72 @@ export default function AdminPanel() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* JANELA DE CONFIRMAÇÃO / SENHA / AVISO (substitui confirm, prompt e alert) */}
+      {dialogo && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="dialogo-titulo"
+        >
+          <form
+            className="bg-slate-900 border border-slate-800 rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (dialogo.tipo === 'senha') {
+                if (dialogoSenha.length >= 8) fecharDialogo(dialogoSenha)
+              } else {
+                fecharDialogo(true)
+              }
+            }}
+          >
+            <h3 id="dialogo-titulo" className="text-base font-bold text-white">{dialogo.titulo}</h3>
+            <p className="text-sm text-slate-300 whitespace-pre-line">{dialogo.mensagem}</p>
+
+            {dialogo.tipo === 'senha' && (
+              <div className="space-y-1">
+                <input
+                  type="password"
+                  autoFocus
+                  autoComplete="new-password"
+                  value={dialogoSenha}
+                  onChange={(e) => setDialogoSenha(e.target.value)}
+                  placeholder="Nova senha"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-cyan-500"
+                />
+                {dialogoSenha.length > 0 && dialogoSenha.length < 8 && (
+                  <p className="text-xs text-amber-400">Faltam {8 - dialogoSenha.length} caracteres.</p>
+                )}
+              </div>
+            )}
+
+            <div className="flex gap-3 pt-2">
+              {dialogo.tipo !== 'aviso' && (
+                <button
+                  type="button"
+                  onClick={() => fecharDialogo(dialogo.tipo === 'senha' ? null : false)}
+                  className="flex-1 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold rounded-xl text-sm transition-all"
+                >
+                  Cancelar
+                </button>
+              )}
+              <button
+                type="submit"
+                autoFocus={dialogo.tipo !== 'senha'}
+                disabled={dialogo.tipo === 'senha' && dialogoSenha.length < 8}
+                className={`flex-1 py-2.5 font-bold rounded-xl text-sm transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
+                  dialogo.perigo
+                    ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                    : 'bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-slate-950'
+                }`}
+              >
+                {dialogo.textoBotao}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>
