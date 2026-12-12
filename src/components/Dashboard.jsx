@@ -51,9 +51,19 @@ export default function Dashboard() {
         ? Math.round(completed.reduce((acc, a) => acc + (a.total_questoes > 0 ? (a.acertos / a.total_questoes) * 100 : 0), 0) / completed.length)
         : 0
 
-      // Simulados feitos este mês
+      // Simulados íntegros do mês (mesma regra do prêmio da meta): sem
+      // suspeita, até 2 trocas de aba e sem contar provas refeitas
       const currentMonth = mesAtual() // 'YYYY-MM' em Brasília
-      const thisMonthAttempts = completed.filter(a => a.concluido_em && mesDe(a.concluido_em) === currentMonth).length
+      const { data: doMes } = await supabase
+        .from('tentativas_simulado')
+        .select('concluido_em, suspeita_fraude, trocas_de_aba, refeita')
+        .eq('usuario_id', profile.id)
+        .eq('status', 'completed')
+        .gte('concluido_em', new Date(Date.now() - 32 * 24 * 3600 * 1000).toISOString())
+      const thisMonthAttempts = (doMes || []).filter(a =>
+        a.concluido_em && mesDe(a.concluido_em) === currentMonth &&
+        !a.refeita && !a.suspeita_fraude && (a.trocas_de_aba || 0) <= 2
+      ).length
 
       setStats({
         totalSimulados: simCount || 0,
@@ -101,7 +111,7 @@ export default function Dashboard() {
       // Tentativas concluídas
       const { data: attemptsData } = await supabase
         .from('tentativas_simulado')
-        .select('id, usuario_id, status, acertos, total_questoes, trocas_de_aba, suspeita_fraude, moedas_ganhas, xp_ganho, concluido_em')
+        .select('id, usuario_id, status, acertos, total_questoes, trocas_de_aba, suspeita_fraude, refeita, moedas_ganhas, xp_ganho, concluido_em')
         .eq('status', 'completed')
 
       const userMap = new Map()
@@ -129,6 +139,7 @@ export default function Dashboard() {
       // Computa estatísticas de disciplina por usuário no mês
       ;(attemptsData || []).forEach(att => {
         if (!att.concluido_em || mesDe(att.concluido_em) !== currentMonth) return
+        if (att.refeita) return // prova refeita não conta no ranking
 
         // Só conta tentativas de quem está no ranking (alunos)
         const u = userMap.get(att.usuario_id)
@@ -390,7 +401,7 @@ export default function Dashboard() {
                   <Coins className="w-4 h-4 text-yellow-400" />
                   <span>Bônus ao Atingir a Meta:</span>
                 </span>
-                <span className="font-bold text-yellow-400">+{metaMensal.recompensa_moedas || 150} Moedas Bônus</span>
+                <span className="font-bold text-yellow-400 text-right">+{metaMensal.recompensa_moedas ?? 150} Moedas{metaMensal.recompensa_xp > 0 ? ` + ${metaMensal.recompensa_xp} XP` : ''} <span className="block text-[10px] font-normal text-slate-400">pago no 1º dia do mês seguinte</span></span>
               </div>
             </div>
           </div>
@@ -551,14 +562,14 @@ export default function Dashboard() {
               {/* CARD RESUMO DO PRÊMIO MENSAL */}
               <div className="p-4 bg-slate-950/80 border border-yellow-500/40 rounded-2xl text-center min-w-[200px] shadow-lg shadow-yellow-950/30">
                 <span className="text-[10px] uppercase font-bold text-yellow-400 tracking-wider block mb-1">
-                  Recompensa aos Finalistas
+                  Prêmio do Top 3 do Mês
                 </span>
                 <div className="text-2xl font-black text-white flex items-center justify-center gap-1.5">
                   <span className="text-yellow-400">🪙 +200</span>
                   <span className="text-xs text-yellow-200 font-bold">+ 500 XP</span>
                 </div>
                 <span className="text-[11px] text-slate-400 mt-1 block">
-                  + Selo de Honra Concurseiro Pro 🎖️
+                  Pago no 1º dia do mês seguinte
                 </span>
               </div>
             </div>

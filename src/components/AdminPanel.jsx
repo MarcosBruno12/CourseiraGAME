@@ -86,7 +86,7 @@ export default function AdminPanel() {
     descricao: '',
     duracao_minutos: 180, // Padrão: 3 horas (180 minutos)
     moedas_recompensa: 100,
-    xp_recompensa: 300,
+    xp_recompensa: 30,
     dificuldade: 'Médio',
     pdf_url: '',
     pdf_nome: '',
@@ -178,7 +178,7 @@ export default function AdminPanel() {
       descricao: '',
       duracao_minutos: 180,
       moedas_recompensa: 100,
-      xp_recompensa: 300,
+      xp_recompensa: 30,
       dificuldade: 'Médio',
       pdf_url: '',
       pdf_nome: '',
@@ -220,7 +220,7 @@ export default function AdminPanel() {
         descricao: sim.descricao || '',
         duracao_minutos: sim.duracao_minutos || 180,
         moedas_recompensa: sim.moedas_recompensa || 100,
-        xp_recompensa: sim.xp_recompensa || 300,
+        xp_recompensa: sim.xp_recompensa || 30,
         dificuldade: sim.dificuldade || 'Médio',
         pdf_url: sim.pdf_url || '',
         pdf_nome: sim.pdf_nome || '',
@@ -840,7 +840,7 @@ export default function AdminPanel() {
                         </div>
                         <div className="flex justify-between">
                           <span>Recompensa Base:</span>
-                          <span className="font-bold text-yellow-400">🪙 {sim.moedas_recompensa || 100} • ⚡ {sim.xp_recompensa || 300} XP</span>
+                          <span className="font-bold text-yellow-400">🪙 {sim.moedas_recompensa || 100} • ⚡ {sim.xp_recompensa || 30} XP por questão</span>
                         </div>
                         <div className="flex justify-between">
                           <span>Arquivo da Prova:</span>
@@ -1448,11 +1448,11 @@ export default function AdminPanel() {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">XP Base</label>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">XP por Questão Certa</label>
                     <input
                       type="number"
                       value={simForm.xp_recompensa}
-                      onChange={(e) => setSimForm({ ...simForm, xp_recompensa: parseInt(e.target.value) || 300 })}
+                      onChange={(e) => setSimForm({ ...simForm, xp_recompensa: parseInt(e.target.value) || 30 })}
                       className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2 text-sm text-white font-mono"
                     />
                   </div>

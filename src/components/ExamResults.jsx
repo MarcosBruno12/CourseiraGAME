@@ -141,6 +141,12 @@ export default function ExamResults({ attemptId }) {
 
               {/* Status de Auditoria Antifraude */}
               <div className="pt-1">
+                {attempt.refeita && (
+                  <div className="inline-flex items-center gap-2 px-3 py-1 mb-2 rounded-xl bg-slate-700/40 border border-slate-600/60 text-slate-300 text-xs font-semibold">
+                    <Info className="w-4 h-4 text-slate-300" />
+                    <span>Prova refeita: corrigida normalmente, sem moedas, XP, meta ou ranking</span>
+                  </div>
+                )}
                 {isSuspicious ? (
                   <div className="inline-flex items-center gap-2 px-3 py-1 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-semibold">
                     <ShieldAlert className="w-4 h-4 text-rose-400" />

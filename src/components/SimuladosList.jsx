@@ -126,9 +126,9 @@ export default function SimuladosList() {
           const totalQ = sim.total_questoes || sim.questoes?.length || 0
 
           const baseCoins = sim.moedas_recompensa || 100
-          const baseXp = sim.xp_recompensa || 300
+          const xpPorQuestao = sim.xp_recompensa || 30
           const maxPotentialCoins = Math.round(baseCoins * 1.25)
-          const maxPotentialXp = Math.round(baseXp * 1.25)
+          const maxPotentialXp = Math.round(xpPorQuestao * totalQ * 1.25)
 
           return (
             <div 
@@ -287,7 +287,7 @@ export default function SimuladosList() {
                   <span className="font-mono text-white">Até {selectedSimRulesModal.moedas_recompensa || 100} 🪙</span>
                 </div>
                 <p className="text-slate-400 text-[11px]">
-                  Cada questão acertada concede fração proporcional da recompensa base (ex: 80% de acerto = 80% das moedas).
+                  Cada questão acertada concede fração proporcional das moedas (ex: 80% de acerto = 80% das moedas) e {selectedSimRulesModal.xp_recompensa || 30} XP por questão certa.
                 </p>
               </div>
 
@@ -304,20 +304,20 @@ export default function SimuladosList() {
               <div className="p-3 bg-slate-950/70 border border-slate-800 rounded-xl space-y-1">
                 <div className="font-bold text-amber-300 flex justify-between">
                   <span>3. Penalidade por Chute Rápido</span>
-                  <span className="font-mono text-amber-400">-60% moedas na questão</span>
+                  <span className="font-mono text-amber-400">-60% moedas e sem XP na questão</span>
                 </div>
                 <p className="text-slate-400 text-[11px]">
-                  Questões marcadas em menos de 15 segundos que forem acertadas são classificadas como chute/consulta rápida de gabarito e sofrem penalidade.
+                  Questões marcadas em menos de 15 segundos que forem acertadas são classificadas como chute/consulta rápida de gabarito: perdem 60% das moedas da questão e não dão XP.
                 </p>
               </div>
 
               <div className="p-3 bg-slate-950/70 border border-slate-800 rounded-xl space-y-1">
                 <div className="font-bold text-rose-300 flex justify-between">
                   <span>4. Penalidade Severa por Conclusão Instantânea</span>
-                  <span className="font-mono text-rose-400">Moedas Zeradas (0🪙)</span>
+                  <span className="font-mono text-rose-400">Moedas e XP zerados</span>
                 </div>
                 <p className="text-slate-400 text-[11px]">
-                  Provas concluídas em tempo incompatível com a leitura humana (ex: menos de 2 minutos no total com alta taxa de acertos) têm moedas zeradas por suspeita de gabarito externo.
+                  Provas concluídas em tempo incompatível com a leitura humana (ex: menos de 2 minutos no total com alta taxa de acertos) não dão moedas nem XP por suspeita de gabarito externo.
                 </p>
               </div>
 
@@ -327,7 +327,17 @@ export default function SimuladosList() {
                   <span className="font-mono text-purple-400">Até 2 toleradas</span>
                 </div>
                 <p className="text-slate-400 text-[11px]">
-                  De 3 a 5 saídas de aba aplicam dedução de 15%. Mais de 5 saídas deduzem 40% das moedas por segurança antifraude.
+                  De 3 a 5 saídas de aba, a prova não conta como simulado íntegro no ranking nem na meta do mês. Com 6 ou mais saídas, a prova é sinalizada e não dá moedas nem XP.
+                </p>
+              </div>
+
+              <div className="p-3 bg-slate-950/70 border border-slate-800 rounded-xl space-y-1">
+                <div className="font-bold text-slate-200 flex justify-between">
+                  <span>6. Prova Refeita</span>
+                  <span className="font-mono text-slate-300">Sem moedas e XP</span>
+                </div>
+                <p className="text-slate-400 text-[11px]">
+                  Quem já concluiu este simulado viu o gabarito. Se o admin liberar uma nova tentativa, ela é corrigida normalmente, mas não dá moedas, XP nem conta para a meta e o ranking.
                 </p>
               </div>
             </div>
