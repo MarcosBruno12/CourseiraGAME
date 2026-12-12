@@ -8,6 +8,8 @@ import {
   Clock, Upload, Camera, Sparkles, CheckCircle2, RefreshCw, UserPlus
 } from 'lucide-react'
 import { processGabaritoImage } from '../lib/ocrService'
+import { uploadPdfProva, removerPdfProva, textoValidadePdf } from '../lib/pdfStorage'
+import { gerenciarUsuarios } from '../lib/contas'
 
 export default function AdminPanel() {
   const { profile, navigate, refreshProfile } = useApp()
@@ -38,6 +40,8 @@ export default function AdminPanel() {
   const [ocrLoading, setOcrLoading] = useState(false)
   const [ocrProgress, setOcrProgress] = useState({ status: '', progress: 0 })
   const [ocrResult, setOcrResult] = useState(null)
+  // PDF escolhido no formulário, enviado ao Storage só ao salvar
+  const [pdfFile, setPdfFile] = useState(null)
   const [viewGabaritoSimulado, setViewGabaritoSimulado] = useState(null)
   const [showCoinModal, setShowCoinModal] = useState(false)
   const [showRewardModal, setShowRewardModal] = useState(false)
@@ -49,6 +53,8 @@ export default function AdminPanel() {
   const [newUserForm, setNewUserForm] = useState({
     nome: '',
     email: '',
+    senha: '',
+    perfil_id: null, // preenchido ao dar acesso a um perfil que já existe
     role: 'estudante',
     moedas: 100,
     nivel: 1,
@@ -67,6 +73,8 @@ export default function AdminPanel() {
     dificuldade: 'Médio',
     pdf_url: '',
     pdf_nome: '',
+    pdf_path: null,
+    pdf_expira_em: null,
     total_questoes: 10,
     gabarito: Array(10).fill(0) // índices 0=A, 1=B, 2=C, 3=D, 4=E
   })
@@ -159,6 +167,8 @@ export default function AdminPanel() {
       dificuldade: 'Médio',
       pdf_url: '',
       pdf_nome: '',
+      pdf_path: null,
+      pdf_expira_em: null,
       total_questoes: 10,
       gabarito: Array(10).fill(0)
     })
@@ -168,6 +178,7 @@ export default function AdminPanel() {
     setOcrImageFile(null)
     setOcrImagePreview(null)
     setOcrResult(null)
+    setPdfFile(null)
     setShowSimuladoModal(true)
   }
 
@@ -201,6 +212,8 @@ export default function AdminPanel() {
         dificuldade: sim.dificuldade || 'Médio',
         pdf_url: sim.pdf_url || '',
         pdf_nome: sim.pdf_nome || '',
+        pdf_path: sim.pdf_path || null,
+        pdf_expira_em: sim.pdf_expira_em || null,
         total_questoes: count,
         gabarito: loadedGabarito
       })
@@ -210,6 +223,7 @@ export default function AdminPanel() {
       setOcrImageFile(null)
       setOcrImagePreview(null)
       setOcrResult(null)
+      setPdfFile(null)
       setShowSimuladoModal(true)
     } catch (err) {
       console.error('Erro ao carregar simulado para edição:', err)
@@ -240,16 +254,15 @@ export default function AdminPanel() {
     const file = e.target.files?.[0]
     if (!file) return
 
-    // Converte o arquivo PDF em Data URL seguro para visualização imediata
-    const reader = new FileReader()
-    reader.onload = (event) => {
-      setSimForm(prev => ({
-        ...prev,
-        pdf_url: event.target.result,
-        pdf_nome: file.name
-      }))
+    if (file.size > 50 * 1024 * 1024) {
+      alert('O PDF passa de 50 MB, que é o limite do plano gratuito do Supabase.')
+      e.target.value = ''
+      return
     }
-    reader.readAsDataURL(file)
+
+    // O arquivo só é enviado ao Storage quando o simulado for salvo
+    setPdfFile(file)
+    setSimForm(prev => ({ ...prev, pdf_nome: file.name }))
   }
 
   const handleTotalQuestoesChange = (count) => {
@@ -346,6 +359,13 @@ export default function AdminPanel() {
       setLoading(true)
       let savedSimId = editingSimuladoId
 
+      // Se um PDF novo foi escolhido, envia ao Storage (vale por 3 dias)
+      let pdfFields = {}
+      if (pdfFile) {
+        pdfFields = { ...(await uploadPdfProva(pdfFile)), pdf_nome: pdfFile.name }
+      }
+      const pdfAntigoPath = pdfFile ? simForm.pdf_path : null
+
       if (editingSimuladoId) {
         // Atualiza simulado existente
         const { error: updateErr } = await supabase
@@ -359,12 +379,14 @@ export default function AdminPanel() {
             xp_recompensa: simForm.xp_recompensa,
             dificuldade: simForm.dificuldade,
             total_questoes: simForm.total_questoes,
-            pdf_url: simForm.pdf_url,
-            pdf_nome: simForm.pdf_nome,
+            ...pdfFields,
           })
           .eq('id', editingSimuladoId)
 
         if (updateErr) throw updateErr
+
+        // PDF substituído: apaga o arquivo antigo do Storage
+        if (pdfAntigoPath) await removerPdfProva(pdfAntigoPath)
 
         // Remove questões antigas e reinsere atualizadas com novo gabarito oficial
         await supabase.from('questoes').delete().eq('simulado_id', editingSimuladoId)
@@ -381,8 +403,7 @@ export default function AdminPanel() {
             xp_recompensa: simForm.xp_recompensa,
             dificuldade: simForm.dificuldade,
             total_questoes: simForm.total_questoes,
-            pdf_url: simForm.pdf_url,
-            pdf_nome: simForm.pdf_nome,
+            ...pdfFields,
           })
           .select()
           .single()
@@ -409,6 +430,7 @@ export default function AdminPanel() {
 
       setShowSimuladoModal(false)
       setEditingSimuladoId(null)
+      setPdfFile(null)
       await loadAllData()
       alert(editingSimuladoId ? 'Simulado e gabarito oficial atualizados com sucesso!' : 'Simulado e gabarito oficial cadastrados com sucesso!')
     } catch (err) {
@@ -422,7 +444,9 @@ export default function AdminPanel() {
   const handleDeleteSimulado = async (id) => {
     if (!confirm('Deseja realmente excluir este simulado e todas as suas questões?')) return
     try {
+      const pdfPath = simulados.find(s => s.id === id)?.pdf_path
       await supabase.from('simulados').delete().eq('id', id)
+      await removerPdfProva(pdfPath)
       loadAllData()
     } catch (err) {
       console.error(err)
@@ -466,56 +490,48 @@ export default function AdminPanel() {
   // --------------------------------------------------------------------------
   const handleSaveNewUser = async (e) => {
     e?.preventDefault()
-    if (!newUserForm.nome.trim()) {
+    const darAcesso = Boolean(newUserForm.perfil_id)
+    if (!darAcesso && !newUserForm.nome.trim()) {
       alert('Informe o nome do usuário.')
       return
     }
-    if (!newUserForm.email.trim()) {
-      alert('Informe o e-mail ou nome de login do usuário.')
+    const email = newUserForm.email.trim().toLowerCase()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      alert('Informe um e-mail válido. Ele será usado para entrar e para recuperar a senha.')
+      return
+    }
+    if ((newUserForm.senha || '').length < 8) {
+      alert('A senha precisa ter pelo menos 8 caracteres.')
       return
     }
 
     try {
       setLoading(true)
-      const cleanEmail = newUserForm.email.trim().toLowerCase()
-      const emailToUse = cleanEmail.includes('@') ? cleanEmail : `${cleanEmail}@concurseiro.pro`
+      const res = await gerenciarUsuarios({
+        acao: 'criar',
+        email,
+        senha: newUserForm.senha,
+        ...(darAcesso
+          ? { perfil_id: newUserForm.perfil_id }
+          : {
+              nome: newUserForm.nome.trim(),
+              role: newUserForm.role,
+              moedas: newUserForm.moedas,
+              xp: newUserForm.xp,
+              nivel: newUserForm.nivel,
+              ofensiva: newUserForm.ofensiva,
+            }),
+      })
 
-      // Verifica se já existe um perfil com esse e-mail
-      const { data: existingUser } = await supabase
-        .from('profiles')
-        .select('id, nome, email')
-        .eq('email', emailToUse)
-        .limit(1)
-        .maybeSingle()
-
-      if (existingUser) {
-        alert(`Já existe um usuário cadastrado com o e-mail/login "${emailToUse}" (${existingUser.nome}).`)
-        setLoading(false)
-        return
-      }
-
-      const { data: createdUser, error: insertErr } = await supabase
-        .from('profiles')
-        .insert({
-          nome: newUserForm.nome.trim(),
-          email: emailToUse,
-          role: newUserForm.role,
-          moedas: parseInt(newUserForm.moedas, 10) || 0,
-          xp: parseInt(newUserForm.xp, 10) || 0,
-          xp_mensal: parseInt(newUserForm.xp, 10) || 0,
-          nivel: parseInt(newUserForm.nivel, 10) || 1,
-          ofensiva: parseInt(newUserForm.ofensiva, 10) || 1
-        })
-        .select()
-        .single()
-
-      if (insertErr) throw insertErr
-
-      alert(`Conta de "${createdUser.nome}" (${createdUser.email}) criada com sucesso!`)
+      alert(darAcesso
+        ? `Acesso liberado para "${res.perfil?.nome}" com o e-mail ${email}.`
+        : `Conta de "${res.perfil?.nome}" (${email}) criada com sucesso!`)
       setShowCreateUserModal(false)
       setNewUserForm({
         nome: '',
         email: '',
+        senha: '',
+        perfil_id: null,
         role: 'estudante',
         moedas: 100,
         nivel: 1,
@@ -531,24 +547,52 @@ export default function AdminPanel() {
     }
   }
 
+  // Abre o formulário para dar login a um perfil antigo (criado antes das senhas)
+  const abrirCriarAcesso = (u) => {
+    setNewUserForm({
+      nome: u.nome || '',
+      email: u.email && !u.email.endsWith('@concurseiro.pro') ? u.email : '',
+      senha: '',
+      perfil_id: u.id,
+      role: u.role,
+      moedas: u.moedas,
+      nivel: u.nivel,
+      xp: u.xp,
+      ofensiva: u.ofensiva
+    })
+    setShowCreateUserModal(true)
+  }
+
+  const handleDefinirSenha = async (u) => {
+    const senha = window.prompt(`Nova senha para "${u.nome}" (mínimo 8 caracteres):`)
+    if (senha === null) return
+    if (senha.length < 8) {
+      alert('A senha precisa ter pelo menos 8 caracteres.')
+      return
+    }
+    try {
+      setLoading(true)
+      await gerenciarUsuarios({ acao: 'definir_senha', perfil_id: u.id, senha })
+      alert(`Senha de "${u.nome}" alterada. Passe a nova senha para a pessoa.`)
+    } catch (err) {
+      alert('Erro ao alterar a senha: ' + err.message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
   const handleDeleteUser = async (userToDelete) => {
     if (userToDelete.id === profile?.id) {
       alert('Você não pode remover a sua própria conta de administrador em uso!')
       return
     }
 
-    const confirmMsg = `Deseja realmente excluir permanentemente a conta de "${userToDelete.nome}" (${userToDelete.email})?\n\nEsta ação excluirá o histórico de tentativas, notas e saldo de moedas deste usuário.`
+    const confirmMsg = `Deseja realmente excluir permanentemente a conta de "${userToDelete.nome}" (${userToDelete.email})?\n\nEsta ação excluirá o login, o histórico de tentativas, notas e saldo de moedas deste usuário.`
     if (!window.confirm(confirmMsg)) return
 
     try {
       setLoading(true)
-      const { error } = await supabase
-        .from('profiles')
-        .delete()
-        .eq('id', userToDelete.id)
-
-      if (error) throw error
-
+      await gerenciarUsuarios({ acao: 'excluir', perfil_id: userToDelete.id })
       alert(`Usuário "${userToDelete.nome}" removido com sucesso!`)
       await loadAllData()
     } catch (err) {
@@ -690,6 +734,8 @@ export default function AdminPanel() {
                 setNewUserForm({
                   nome: '',
                   email: '',
+                  senha: '',
+                  perfil_id: null,
                   role: 'estudante',
                   moedas: 100,
                   nivel: 1,
@@ -796,6 +842,14 @@ export default function AdminPanel() {
                             {sim.pdf_nome || (sim.pdf_url ? 'PDF Anexado' : 'Sem PDF')}
                           </span>
                         </div>
+                        {textoValidadePdf(sim) && (
+                          <div className="flex justify-between">
+                            <span>Validade do PDF:</span>
+                            <span className={`font-semibold ${textoValidadePdf(sim) === 'expirado' ? 'text-rose-400' : 'text-amber-300'}`}>
+                              {textoValidadePdf(sim) === 'expirado' ? 'PDF expirado e apagado' : textoValidadePdf(sim)}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -1076,6 +1130,9 @@ export default function AdminPanel() {
                           <td className="py-3 px-4">
                             <div className="font-bold text-white">{u.nome}</div>
                             <div className="text-xs text-slate-500">{u.email}</div>
+                            {!u.user_id && (
+                              <div className="text-[10px] text-amber-400 font-semibold mt-0.5">⚠️ Sem login: não consegue entrar</div>
+                            )}
                           </td>
                           <td className="py-3 px-4">
                             <span className={`text-xs px-2.5 py-0.5 rounded-full ${
@@ -1109,6 +1166,24 @@ export default function AdminPanel() {
                               >
                                 + / - Moedas
                               </button>
+
+                              {u.user_id ? (
+                                <button
+                                  onClick={() => handleDefinirSenha(u)}
+                                  className="px-3 py-1.5 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-400 text-xs font-bold rounded-lg border border-cyan-500/20 transition-all"
+                                  title="Definir uma nova senha para este usuário"
+                                >
+                                  Nova senha
+                                </button>
+                              ) : (
+                                <button
+                                  onClick={() => abrirCriarAcesso(u)}
+                                  className="px-3 py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 text-xs font-bold rounded-lg border border-emerald-500/20 transition-all"
+                                  title="Criar e-mail e senha para este perfil"
+                                >
+                                  Criar acesso
+                                </button>
+                              )}
 
                               {u.id !== profile?.id ? (
                                 <button
@@ -1391,7 +1466,7 @@ export default function AdminPanel() {
                     <p className="text-xs text-white font-semibold">
                       {simForm.pdf_nome ? `Arquivo selecionado: ${simForm.pdf_nome}` : 'Clique para selecionar o arquivo PDF da prova'}
                     </p>
-                    <p className="text-[10px] text-slate-400 mt-1">O PDF será visualizado ao lado do cartão resposta</p>
+                    <p className="text-[10px] text-slate-400 mt-1">O PDF será visualizado ao lado do cartão resposta e apagado automaticamente 3 dias após o envio</p>
                   </div>
                 </div>
               </div>
@@ -1847,7 +1922,7 @@ export default function AdminPanel() {
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div className="flex items-center gap-2 text-emerald-400 font-bold">
                 <UserPlus className="w-5 h-5" />
-                <span>Criar Nova Conta de Usuário</span>
+                <span>{newUserForm.perfil_id ? `Criar Acesso para ${newUserForm.nome}` : 'Criar Nova Conta de Usuário'}</span>
               </div>
               <button
                 onClick={() => setShowCreateUserModal(false)}
@@ -1858,10 +1933,13 @@ export default function AdminPanel() {
             </div>
 
             <p className="text-xs text-slate-400">
-              Cadastre um novo aluno ou administrador diretamente no sistema. Os dados de pontuação e moedas iniciais podem ser configurados abaixo.
+              {newUserForm.perfil_id
+                ? 'Defina o e-mail e a senha que esta pessoa vai usar para entrar. Moedas, XP e histórico continuam os mesmos.'
+                : 'Cadastre um novo aluno ou administrador. Passe o e-mail e a senha para a pessoa; ela pode trocar a senha depois em "Esqueci minha senha".'}
             </p>
 
             <div className="space-y-4">
+              {!newUserForm.perfil_id && (
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
                   Nome Completo <span className="text-rose-400">*</span>
@@ -1874,10 +1952,11 @@ export default function AdminPanel() {
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-white text-sm focus:border-emerald-500 outline-none"
                 />
               </div>
+              )}
 
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  E-mail / Login <span className="text-rose-400">*</span>
+                  E-mail <span className="text-rose-400">*</span>
                 </label>
                 <input
                   type="email"
@@ -1888,6 +1967,21 @@ export default function AdminPanel() {
                 />
               </div>
 
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Senha inicial <span className="text-rose-400">*</span>
+                </label>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder="Mínimo 8 caracteres"
+                  value={newUserForm.senha}
+                  onChange={(e) => setNewUserForm({ ...newUserForm, senha: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-white text-sm focus:border-emerald-500 outline-none"
+                />
+              </div>
+
+              {!newUserForm.perfil_id && (<>
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">Função / Perfil</label>
                 <select
@@ -1945,6 +2039,7 @@ export default function AdminPanel() {
                   />
                 </div>
               </div>
+              </>)}
             </div>
 
             <div className="flex items-center gap-3 pt-3">
@@ -1958,7 +2053,7 @@ export default function AdminPanel() {
                 onClick={handleSaveNewUser}
                 className="flex-1 py-2.5 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-slate-950 font-bold rounded-xl text-sm transition-all shadow-lg shadow-emerald-500/20"
               >
-                Criar Usuário
+                {newUserForm.perfil_id ? 'Liberar Acesso' : 'Criar Usuário'}
               </button>
             </div>
           </div>

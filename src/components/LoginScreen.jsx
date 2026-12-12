@@ -1,131 +1,100 @@
 import { useState } from 'react'
 import { supabase } from '../lib/supabase'
 
-export default function LoginScreen({ onLoginSuccess }) {
-  const [username, setUsername] = useState('admin')
-  const [password, setPassword] = useState('admin')
-  const [isSignUp, setIsSignUp] = useState(false)
-  const [fullName, setFullName] = useState('')
+// Tela de acesso com o login do Supabase (e-mail + senha).
+// As contas são criadas apenas pelo administrador, no painel Admin.
+// modo: 'entrar' (padrão), 'esqueci' ou 'nova_senha' (depois do link de recuperação)
+export default function LoginScreen({ modo: modoInicial = 'entrar', avisoInicial = '', onSenhaDefinida }) {
+  const [modo, setModo] = useState(modoInicial)
+  const [email, setEmail] = useState('')
+  const [senha, setSenha] = useState('')
+  const [confirmacao, setConfirmacao] = useState('')
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState(avisoInicial)
   const [success, setSuccess] = useState('')
 
-  // Preenchimento e login instantâneo para os 3 perfis do sistema
-  const handleQuickLoginAs = async (roleType, defaultName, userLogin) => {
+  const trocarModo = (novo) => {
+    setModo(novo)
+    setError('')
+    setSuccess('')
+    setSenha('')
+    setConfirmacao('')
+  }
+
+  const handleEntrar = async (e) => {
+    e.preventDefault()
     setLoading(true)
     setError('')
     try {
-      const email = `${userLogin}@concurseiro.pro`
-
-      // 1. Procura perfil existente pelo email ou role
-      let query = supabase.from('profiles').select('*')
-      if (roleType === 'admin') {
-        query = query.eq('role', 'admin')
-      } else {
-        query = query.eq('email', email)
+      const { error: authErr } = await supabase.auth.signInWithPassword({
+        email: email.trim().toLowerCase(),
+        password: senha,
+      })
+      if (authErr) {
+        // Mensagem genérica: não revela se o e-mail existe
+        throw new Error(authErr.status === 429
+          ? 'Muitas tentativas seguidas. Aguarde alguns minutos e tente de novo.'
+          : 'E-mail ou senha incorretos.')
       }
-
-      const { data: existing, error: qErr } = await query.limit(1).single()
-
-      if (existing) {
-        if (onLoginSuccess) onLoginSuccess(existing)
-        return
-      }
-
-      // 2. Se não existir, cria o perfil automaticamente
-      const { data: newProfile, error: cErr } = await supabase
-        .from('profiles')
-        .insert({
-          nome: defaultName,
-          email: email,
-          role: roleType,
-          moedas: roleType === 'admin' ? 9999 : 250,
-          xp: roleType === 'admin' ? 5000 : 350,
-          xp_mensal: roleType === 'admin' ? 0 : 350,
-          nivel: roleType === 'admin' ? 10 : 2,
-          ofensiva: 3
-        })
-        .select()
-        .single()
-
-      if (cErr) throw cErr
-      if (newProfile && onLoginSuccess) onLoginSuccess(newProfile)
+      // O App recebe o evento de login e carrega o perfil
     } catch (err) {
-      console.error('Quick login error:', err)
-      setError('Erro no login rápido: ' + err.message)
-    } finally {
+      setError(err.message)
       setLoading(false)
     }
   }
 
-  const handleSubmit = async (e) => {
+  const handleEsqueci = async (e) => {
     e.preventDefault()
     setLoading(true)
     setError('')
     setSuccess('')
-
-    const cleanUser = username.trim()
-
     try {
-      // 1. Verificação direta de conta ADMIN
-      const isAdminAttempt =
-        (cleanUser.toLowerCase() === 'admin' ||
-         cleanUser.toLowerCase() === 'admin@admin.com' ||
-         cleanUser.toLowerCase() === 'admin@concurseiro.pro') &&
-        password === 'admin'
-
-      if (isAdminAttempt) {
-        await handleQuickLoginAs('admin', 'Administrador', 'admin')
-        return
+      const { error: resetErr } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
+        redirectTo: window.location.origin,
+      })
+      if (resetErr && resetErr.status === 429) {
+        throw new Error('Muitos pedidos seguidos. Aguarde alguns minutos e tente de novo.')
       }
-
-      // 2. Fluxo de Cadastro
-      if (isSignUp) {
-        const emailToUse = cleanUser.includes('@') ? cleanUser : `${cleanUser}@concurseiro.pro`
-        const { data: newStudent, error: studentErr } = await supabase
-          .from('profiles')
-          .insert({
-            nome: fullName.trim() || cleanUser,
-            email: emailToUse,
-            role: 'estudante',
-            moedas: 100,
-            xp: 0,
-            xp_mensal: 0,
-            nivel: 1,
-            ofensiva: 1
-          })
-          .select()
-          .single()
-
-        if (studentErr) {
-          throw studentErr
-        } else if (newStudent && onLoginSuccess) {
-          onLoginSuccess(newStudent)
-          return
-        }
-      } else {
-        // 3. Fluxo de Login Aluno
-        const emailToUse = cleanUser.includes('@') ? cleanUser : `${cleanUser}@concurseiro.pro`
-        const { data: existingProf, error: findErr } = await supabase
-          .from('profiles')
-          .select('*')
-          .or(`email.eq.${emailToUse},nome.ilike.${cleanUser}`)
-          .limit(1)
-          .single()
-
-        if (existingProf && onLoginSuccess) {
-          onLoginSuccess(existingProf)
-          return
-        }
-
-        throw new Error('Usuário ou senha incorretos. Utilize os botões de acesso rápido abaixo para testar.')
-      }
+      // Mesma resposta exista ou não a conta
+      setSuccess('Se este e-mail tiver uma conta, você vai receber um link para criar uma nova senha.')
     } catch (err) {
-      setError(err.message || 'Erro ao realizar login')
+      setError(err.message)
     } finally {
       setLoading(false)
     }
   }
+
+  const handleNovaSenha = async (e) => {
+    e.preventDefault()
+    setError('')
+    if (senha.length < 8) {
+      setError('A senha precisa ter pelo menos 8 caracteres.')
+      return
+    }
+    if (senha !== confirmacao) {
+      setError('As duas senhas não são iguais.')
+      return
+    }
+    setLoading(true)
+    try {
+      const { error: updErr } = await supabase.auth.updateUser({ password: senha })
+      if (updErr) throw updErr
+      setSuccess('Senha alterada! Entrando no sistema...')
+      if (onSenhaDefinida) setTimeout(onSenhaDefinida, 800)
+    } catch (err) {
+      setError('Não foi possível alterar a senha: ' + (err.message || ''))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const titulo = {
+    entrar: 'Acesso ao Sistema',
+    esqueci: 'Recuperar Senha',
+    nova_senha: 'Criar Nova Senha',
+  }[modo]
+
+  const inputClass = 'w-full px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-white text-sm focus:border-cyan-500 transition-colors'
 
   return (
     <div className="min-h-screen bg-[#070a12] flex items-center justify-center p-4 relative overflow-hidden">
@@ -150,51 +119,63 @@ export default function LoginScreen({ onLoginSuccess }) {
         {/* Card */}
         <div className="bg-slate-900/80 backdrop-blur-xl border border-slate-800 rounded-3xl p-7 shadow-2xl">
           <div className="flex items-center justify-between mb-5">
-            <h2 className="text-lg font-bold text-white">
-              {isSignUp ? 'Criar Conta' : 'Acesso ao Sistema'}
-            </h2>
+            <h2 className="text-lg font-bold text-white">{titulo}</h2>
             <span className="px-2.5 py-1 bg-cyan-500/10 text-cyan-400 text-xs rounded-full border border-cyan-500/20 font-bold">
-              v2.0 Gamificada
+              🔒 Acesso Seguro
             </span>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-3.5">
-            {isSignUp && (
+          <form
+            onSubmit={modo === 'entrar' ? handleEntrar : modo === 'esqueci' ? handleEsqueci : handleNovaSenha}
+            className="space-y-3.5"
+          >
+            {modo !== 'nova_senha' && (
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Nome Completo</label>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">E-mail</label>
                 <input
-                  type="text"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  className="w-full px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-white text-sm focus:border-cyan-500 transition-colors"
-                  placeholder="Seu nome"
+                  type="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className={inputClass}
+                  placeholder="seu@email.com"
+                  required
                 />
               </div>
             )}
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">Usuário ou Email</label>
-              <input
-                type="text"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                className="w-full px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-white text-sm focus:border-cyan-500 transition-colors"
-                placeholder="admin, isaac, marcos..."
-                required
-              />
-            </div>
+            {modo !== 'esqueci' && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  {modo === 'nova_senha' ? 'Nova senha' : 'Senha'}
+                </label>
+                <input
+                  type="password"
+                  autoComplete={modo === 'nova_senha' ? 'new-password' : 'current-password'}
+                  value={senha}
+                  onChange={(e) => setSenha(e.target.value)}
+                  className={inputClass}
+                  placeholder="••••••••"
+                  minLength={modo === 'nova_senha' ? 8 : undefined}
+                  required
+                />
+              </div>
+            )}
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">Senha</label>
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-white text-sm focus:border-cyan-500 transition-colors"
-                placeholder="••••••••"
-                required
-              />
-            </div>
+            {modo === 'nova_senha' && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">Repita a nova senha</label>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={confirmacao}
+                  onChange={(e) => setConfirmacao(e.target.value)}
+                  className={inputClass}
+                  placeholder="••••••••"
+                  required
+                />
+              </div>
+            )}
 
             {error && (
               <div className="p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-300 text-xs flex items-start gap-2">
@@ -215,50 +196,36 @@ export default function LoginScreen({ onLoginSuccess }) {
               disabled={loading}
               className="w-full py-3 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-bold rounded-xl text-sm transition-all shadow-lg shadow-cyan-500/20 active:scale-98 disabled:opacity-50"
             >
-              {loading ? 'Entrando...' : isSignUp ? 'Criar Conta' : 'Entrar no Sistema'}
+              {loading
+                ? 'Aguarde...'
+                : modo === 'entrar' ? 'Entrar no Sistema'
+                : modo === 'esqueci' ? 'Enviar link de recuperação'
+                : 'Salvar nova senha'}
             </button>
           </form>
 
-          {/* ACESSO RÁPIDO PARA OS 2 A 3 USUÁRIOS DO SISTEMA */}
-          <div className="mt-6 pt-5 border-t border-slate-800">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2.5 text-center">
-              Acesso Rápido com 1 Clique (2 a 3 Usuários)
-            </p>
-            <div className="grid grid-cols-3 gap-2">
+          <div className="mt-5 pt-4 border-t border-slate-800 text-center space-y-2">
+            {modo === 'entrar' && (
+              <>
+                <button
+                  onClick={() => trocarModo('esqueci')}
+                  className="text-xs text-slate-400 hover:text-cyan-400 transition-colors"
+                >
+                  Esqueci minha senha
+                </button>
+                <p className="text-[11px] text-slate-500">
+                  Ainda não tem acesso? As contas são criadas pelo administrador.
+                </p>
+              </>
+            )}
+            {modo === 'esqueci' && (
               <button
-                type="button"
-                onClick={() => handleQuickLoginAs('admin', 'Administrador', 'admin')}
-                className="p-2.5 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 rounded-xl text-xs font-bold text-center transition-all active:scale-95 flex flex-col items-center gap-1"
+                onClick={() => trocarModo('entrar')}
+                className="text-xs text-slate-400 hover:text-cyan-400 transition-colors"
               >
-                <span>👑</span>
-                <span className="text-[11px]">Admin</span>
+                ← Voltar para o login
               </button>
-              <button
-                type="button"
-                onClick={() => handleQuickLoginAs('estudante', 'Isaac Aluno', 'isaac')}
-                className="p-2.5 bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 text-cyan-300 rounded-xl text-xs font-bold text-center transition-all active:scale-95 flex flex-col items-center gap-1"
-              >
-                <span>🎓</span>
-                <span className="text-[11px]">Aluno Isaac</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleQuickLoginAs('estudante', 'Marcos Aluno', 'marcos')}
-                className="p-2.5 bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/30 text-purple-300 rounded-xl text-xs font-bold text-center transition-all active:scale-95 flex flex-col items-center gap-1"
-              >
-                <span>🎓</span>
-                <span className="text-[11px]">Aluno Marcos</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="mt-4 text-center">
-            <button
-              onClick={() => { setIsSignUp(!isSignUp); setError(''); setSuccess('') }}
-              className="text-xs text-slate-400 hover:text-cyan-400 transition-colors"
-            >
-              {isSignUp ? '← Já tem conta? Entrar' : 'Cadastrar outro aluno'}
-            </button>
+            )}
           </div>
         </div>
       </div>

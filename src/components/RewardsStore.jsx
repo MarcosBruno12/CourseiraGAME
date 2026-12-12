@@ -47,33 +47,16 @@ export default function RewardsStore() {
 
     setRedeeming(reward.id)
     try {
-      // Create resgate
-      await supabase.from('resgates').insert({
-        usuario_id: profile.id,
-        usuario_nome: profile.nome,
-        recompensa_id: reward.id,
-        recompensa_titulo: reward.titulo,
-        recompensa_imagem: reward.imagem_url,
-        custo_moedas: reward.custo_moedas,
-        status: 'pending'
-      })
-
-      // Deduct coins
-      await supabase.from('profiles').update({
-        moedas: profile.moedas - reward.custo_moedas,
-        atualizado_em: new Date().toISOString()
-      }).eq('id', profile.id)
-
-      // Reduce stock
-      await supabase.from('recompensas').update({
-        estoque: reward.estoque - 1
-      }).eq('id', reward.id)
+      // O banco confere saldo e estoque, desconta as moedas e registra o resgate de uma vez
+      const { error } = await supabase.rpc('resgatar_recompensa', { p_recompensa_id: reward.id })
+      if (error) throw error
 
       await refreshProfile()
       await loadRewards()
       await loadResgates()
     } catch (err) {
       console.error(err)
+      alert('Não foi possível resgatar: ' + (err.message || ''))
     } finally {
       setRedeeming(null)
     }

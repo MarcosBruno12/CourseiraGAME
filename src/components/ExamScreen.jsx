@@ -8,6 +8,7 @@ import {
   Maximize2, Minimize2, ZoomIn, ZoomOut, ShieldCheck, WifiOff, RefreshCw
 } from 'lucide-react'
 import PdfCanvasViewer from './PdfCanvasViewer'
+import { pdfDisponivel, pdfExpirado } from '../lib/pdfStorage'
 
 export default function ExamScreen({ simuladoId, attemptId }) {
   const { profile, navigate, refreshProfile } = useApp()
@@ -854,7 +855,15 @@ export default function ExamScreen({ simuladoId, attemptId }) {
         {/* LADO ESQUERDO: VISUALIZADOR NATIVO PDF.JS */}
         <div className={`${expandedView === 'cartao' ? 'hidden' : expandedView === 'pdf' ? 'lg:col-span-12' : 'lg:col-span-7 xl:col-span-8'} bg-slate-900/60 border border-slate-800 rounded-2xl p-2.5 flex flex-col h-full overflow-hidden shadow-xl backdrop-blur-md`}>
           <div className="flex-1 min-h-0 w-full h-full overflow-hidden rounded-xl bg-slate-950/80 border border-slate-800/80 relative flex flex-col">
-            {simulado.pdf_url ? (
+            {pdfExpirado(simulado) ? (
+              <div className="w-full h-full flex flex-col items-center justify-center text-center p-6 gap-2">
+                <span className="text-3xl">🗑️</span>
+                <p className="text-sm font-bold text-white">O PDF desta prova expirou</p>
+                <p className="text-xs text-slate-400 max-w-sm">
+                  Os PDFs ficam disponíveis por 3 dias após o envio e depois são apagados automaticamente.
+                </p>
+              </div>
+            ) : pdfDisponivel(simulado) ? (
               <PdfCanvasViewer
                 url={simulado.pdf_url}
                 title={simulado.pdf_nome || simulado.titulo}

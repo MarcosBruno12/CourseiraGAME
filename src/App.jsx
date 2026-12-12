@@ -48,118 +48,75 @@ export default function App() {
   const [viewParams, setViewParams] = useState(initialHash.params)
   const [levelUpData, setLevelUpData] = useState(null)
 
-  // Auth listener & session restore
-  useEffect(() => {
-    const initAuth = async () => {
-      // 1. Check local session (e.g. admin or custom user)
-      const stored = localStorage.getItem('concurseiro_session')
-      if (stored) {
-        try {
-          const parsed = JSON.parse(stored)
-          if (parsed?.profile?.id) {
-            const { data } = await supabase
-              .from('profiles')
-              .select('*')
-              .eq('id', parsed.profile.id)
-              .single()
-            if (data) {
-              setSession(parsed.session || { user: { id: data.id, email: data.email } })
-              setProfile(data)
-              setLoading(false)
-              return
-            }
-          }
-        } catch (e) {
-          console.warn('Could not restore session from storage:', e)
-        }
-      }
+  // Sessão: só vale o login do Supabase Auth (e-mail + senha)
+  const [recuperandoSenha, setRecuperandoSenha] = useState(false)
+  const [erroPerfil, setErroPerfil] = useState('')
 
-      // 2. Fallback to Supabase Auth session
-      try {
-        const { data: { session } } = await supabase.auth.getSession()
-        setSession(session)
-        if (session) {
-          await loadProfile(session.user.id)
-        }
-      } catch (e) {
-        console.warn('Supabase auth getSession error:', e)
-      } finally {
-        setLoading(false)
-      }
-    }
-
-    initAuth()
-
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (session) {
-        setSession(session)
-        loadProfile(session.user.id)
-      } else {
-        const stored = localStorage.getItem('concurseiro_session')
-        if (!stored) {
-          setProfile(null)
-          setSession(null)
-          setLoading(false)
-        }
-      }
-    })
-
-    return () => subscription.unsubscribe()
-  }, [])
-
-  const loginWithProfile = useCallback((profileData) => {
-    const userSession = {
-      user: {
-        id: profileData.user_id || profileData.id,
-        email: profileData.email || 'admin@concurseiro.pro',
-      }
-    }
-    setSession(userSession)
-    setProfile(profileData)
-    localStorage.setItem('concurseiro_session', JSON.stringify({
-      session: userSession,
-      profile: profileData
-    }))
-  }, [])
-
-  const loadProfile = useCallback(async (userId) => {
+  const loadProfile = useCallback(async (authUser) => {
     try {
-      let { data, error } = await supabase
+      const { data, error } = await supabase
         .from('profiles')
         .select('*')
-        .eq('user_id', userId)
-        .single()
+        .eq('user_id', authUser.id)
+        .maybeSingle()
 
-      if (error && error.code === 'PGRST116') {
-        // Profile doesn't exist, create one
-        const { data: newProfile, error: createError } = await supabase
-          .from('profiles')
-          .insert({
-            user_id: userId,
-            nome: session?.user?.email?.split('@')[0] || 'Concurseiro',
-            email: session?.user?.email,
-            role: 'estudante',
-            moedas: 100,
-            xp: 0,
-            nivel: 1,
-            ofensiva: 1
-          })
-          .select()
-          .single()
+      if (error) throw error
 
-        if (createError) throw createError
-        data = newProfile
-      } else if (error) {
-        throw error
+      if (!data) {
+        // Conta de login sem perfil no jogo: só o admin pode vincular
+        setErroPerfil('Sua conta ainda não está liberada no sistema. Fale com o administrador.')
+        setProfile(null)
+        setSession(null)
+        await supabase.auth.signOut().catch(() => {})
+        return
       }
 
+      setErroPerfil('')
       setProfile(data)
     } catch (err) {
       console.error('Error loading profile:', err)
     } finally {
       setLoading(false)
     }
-  }, [session])
+  }, [])
+
+  useEffect(() => {
+    // Remove a sessão antiga (login sem senha) que ficava salva no navegador
+    localStorage.removeItem('concurseiro_session')
+
+    supabase.auth.getSession()
+      .then(({ data: { session } }) => {
+        setSession(session)
+        if (session) {
+          loadProfile(session.user)
+        } else {
+          setLoading(false)
+        }
+      })
+      .catch((e) => {
+        console.warn('Supabase auth getSession error:', e)
+        setLoading(false)
+      })
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setRecuperandoSenha(true)
+      }
+      if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
+        setSession(session)
+        // Evita chamar o Supabase dentro do callback (recomendação da biblioteca)
+        if (event === 'SIGNED_IN' && session) setTimeout(() => loadProfile(session.user), 0)
+      }
+      if (event === 'SIGNED_OUT') {
+        setSession(null)
+        setProfile(null)
+        setRecuperandoSenha(false)
+        setLoading(false)
+      }
+    })
+
+    return () => subscription.unsubscribe()
+  }, [loadProfile])
 
   const refreshProfile = useCallback(async () => {
     const profileId = profile?.id
@@ -177,16 +134,6 @@ export default function App() {
           setLevelUpData({ oldLevel: profile.nivel, newLevel: data.nivel })
         }
         setProfile(data)
-        const stored = localStorage.getItem('concurseiro_session')
-        if (stored) {
-          try {
-            const parsed = JSON.parse(stored)
-            localStorage.setItem('concurseiro_session', JSON.stringify({
-              ...parsed,
-              profile: data
-            }))
-          } catch (e) {}
-        }
       }
     } catch (err) {
       console.error('Error refreshing profile:', err)
@@ -228,7 +175,6 @@ export default function App() {
   }, [])
 
   const handleLogout = async () => {
-    localStorage.removeItem('concurseiro_session')
     await supabase.auth.signOut().catch(() => {})
     setProfile(null)
     setSession(null)
@@ -250,8 +196,12 @@ export default function App() {
     )
   }
 
-  if (!session) {
-    return <LoginScreen onLoginSuccess={loginWithProfile} />
+  if (recuperandoSenha) {
+    return <LoginScreen modo="nova_senha" onSenhaDefinida={() => setRecuperandoSenha(false)} />
+  }
+
+  if (!session || !profile) {
+    return <LoginScreen avisoInicial={erroPerfil} />
   }
 
   const renderView = () => {
