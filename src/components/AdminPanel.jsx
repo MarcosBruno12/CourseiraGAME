@@ -11,6 +11,7 @@ import { processGabaritoImage } from '../lib/ocrService'
 import { uploadPdfProva, removerPdfProva, textoValidadePdf } from '../lib/pdfStorage'
 import { gerenciarUsuarios } from '../lib/contas'
 import { juntarGabarito } from '../lib/gabarito'
+import { metaDoMes, nomeDoMes } from '../lib/mes'
 
 export default function AdminPanel() {
   const { profile, navigate, refreshProfile } = useApp()
@@ -23,12 +24,7 @@ export default function AdminPanel() {
   const [resgates, setResgates] = useState([])
   const [recompensas, setRecompensas] = useState([])
   const [tentativas, setTentativas] = useState([])
-  const [metaMensal, setMetaMensal] = useState({
-    meta_simulados: 12,
-    meta_xp: 2500,
-    recompensa_moedas: 150,
-    titulo: 'Ciclo Mensal'
-  })
+  const [metaMensal, setMetaMensal] = useState(() => metaDoMes([]))
 
   // Modais de Gestão
   const [showSimuladoModal, setShowSimuladoModal] = useState(false)
@@ -154,9 +150,7 @@ export default function AdminPanel() {
         const { data } = await supabase
           .from('metas_mensais')
           .select('*')
-          .limit(1)
-          .single()
-        if (data) setMetaMensal(data)
+        setMetaMensal(metaDoMes(data))
       }
     } catch (err) {
       console.error('Erro ao carregar dados admin:', err)
@@ -399,8 +393,6 @@ export default function AdminPanel() {
         // PDF substituído: apaga o arquivo antigo do Storage
         if (pdfAntigoPath) await removerPdfProva(pdfAntigoPath)
 
-        // Remove questões antigas e reinsere atualizadas com novo gabarito oficial
-        await supabase.from('questoes').delete().eq('simulado_id', editingSimuladoId)
       } else {
         // Cria novo simulado
         const { data: newSim, error: simErr } = await supabase
@@ -423,19 +415,14 @@ export default function AdminPanel() {
         savedSimId = newSim.id
       }
 
-      // Cria as questões vinculadas com o gabarito oficial
-      const questoesPayload = simForm.gabarito.map((respostaCorreta, idx) => ({
-        simulado_id: savedSimId,
-        numero_questao: idx + 1,
-        enunciado: `Questão ${idx + 1} do simulado ${simForm.titulo}. Marque a alternativa correta conforme o caderno de prova em PDF.`,
-        opcoes: ['A', 'B', 'C', 'D', 'E'],
-        resposta_correta: respostaCorreta,
-        peso: 1.0
-      }))
-
-      const { error: qsErr } = await supabase
-        .from('questoes')
-        .insert(questoesPayload)
+      // Salva o gabarito no banco: atualiza as questões que já existem (as
+      // respostas e relatórios dos alunos continuam ligados a elas), cria as
+      // que faltam e remove só as que sobraram
+      const { error: qsErr } = await supabase.rpc('salvar_gabarito', {
+        p_simulado_id: savedSimId,
+        p_gabarito: simForm.gabarito,
+        p_titulo: simForm.titulo
+      })
 
       if (qsErr) throw qsErr
 
@@ -695,14 +682,15 @@ export default function AdminPanel() {
   // --------------------------------------------------------------------------
   const handleSaveMetas = async () => {
     try {
-      await supabase.from('metas_mensais').upsert({
-        mes_ano: '2026-10',
-        titulo: metaMensal.titulo,
+      const { error } = await supabase.from('metas_mensais').upsert({
+        mes_ano: metaMensal.mes_ano,
+        titulo: metaMensal.titulo || `Meta de ${nomeDoMes(metaMensal.mes_ano)}`,
         meta_simulados: parseInt(metaMensal.meta_simulados) || 12,
         meta_xp: parseInt(metaMensal.meta_xp) || 2500,
         recompensa_moedas: parseInt(metaMensal.recompensa_moedas) || 150,
       }, { onConflict: 'mes_ano' })
-      alert('Metas mensais salvas!')
+      if (error) throw error
+      alert(`Metas de ${nomeDoMes(metaMensal.mes_ano)} salvas!`)
     } catch (err) {
       alert('Erro ao salvar metas: ' + err.message)
     }

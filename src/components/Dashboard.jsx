@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { supabase } from '../lib/supabase'
+import { mesAtual, mesDe, metaDoMes } from '../lib/mes'
 import { useApp } from '../App'
 import { 
   Coins, Sparkles, Trophy, Flame, Target, ArrowRight, 
@@ -18,11 +19,7 @@ export default function Dashboard() {
   })
   const [recentAttempts, setRecentAttempts] = useState([])
   const [storeRewards, setStoreRewards] = useState([])
-  const [metaMensal, setMetaMensal] = useState({
-    meta_simulados: 12,
-    meta_xp: 2500,
-    titulo: 'Meta de Outubro / 2026'
-  })
+  const [metaMensal, setMetaMensal] = useState(() => metaDoMes([]))
   const [loading, setLoading] = useState(true)
 
   // Estados da Aba de Leaderboard de Produtividade & Disciplina
@@ -55,8 +52,8 @@ export default function Dashboard() {
         : 0
 
       // Simulados feitos este mês
-      const currentMonth = new Date().toISOString().slice(0, 7) // 'YYYY-MM'
-      const thisMonthAttempts = completed.filter(a => a.concluido_em?.startsWith(currentMonth)).length
+      const currentMonth = mesAtual() // 'YYYY-MM' em Brasília
+      const thisMonthAttempts = completed.filter(a => a.concluido_em && mesDe(a.concluido_em) === currentMonth).length
 
       setStats({
         totalSimulados: simCount || 0,
@@ -77,13 +74,11 @@ export default function Dashboard() {
       setStoreRewards(rewards || [])
 
       // Meta mensal
-      const { data: meta } = await supabase
+      const { data: metas } = await supabase
         .from('metas_mensais')
         .select('*')
-        .limit(1)
-        .single()
 
-      if (meta) setMetaMensal(meta)
+      setMetaMensal(metaDoMes(metas))
     } catch (err) {
       console.error('Erro ao carregar dashboard:', err)
     } finally {
@@ -95,12 +90,13 @@ export default function Dashboard() {
   const loadLeaderboardData = useCallback(async () => {
     try {
       setLeaderboardLoading(true)
-      const currentMonth = new Date().toISOString().slice(0, 7) // 'YYYY-MM'
+      const currentMonth = mesAtual() // 'YYYY-MM' em Brasília
 
-      // Perfis
+      // Perfis dos alunos (o admin não entra no ranking)
       const { data: profilesData } = await supabase
         .from('profiles')
-        .select('id, nome, email, avatar_url, moedas, xp, xp_mensal, nivel, ofensiva')
+        .select('id, nome, email, avatar_url, moedas, xp, xp_mensal, mes_ciclo_xp, nivel, ofensiva, role')
+        .neq('role', 'admin')
 
       // Tentativas concluídas
       const { data: attemptsData } = await supabase
@@ -119,7 +115,7 @@ export default function Dashboard() {
           avatar_url: p.avatar_url,
           nivel: p.nivel || 1,
           moedas: p.moedas || 0,
-          xp_mensal: p.xp_mensal || 0,
+          xp_mensal: p.mes_ciclo_xp === currentMonth ? (p.xp_mensal || 0) : 0,
           total_simulados_mes: 0,
           simulados_integros: 0,
           total_fraudes: 0,
@@ -132,26 +128,11 @@ export default function Dashboard() {
 
       // Computa estatísticas de disciplina por usuário no mês
       ;(attemptsData || []).forEach(att => {
-        if (!att.concluido_em?.startsWith(currentMonth)) return
+        if (!att.concluido_em || mesDe(att.concluido_em) !== currentMonth) return
 
-        let u = userMap.get(att.usuario_id)
-        if (!u) {
-          u = {
-            id: att.usuario_id,
-            nome: 'Estudante ' + att.usuario_id.slice(0, 4),
-            nivel: 1,
-            moedas: 0,
-            xp_mensal: 0,
-            total_simulados_mes: 0,
-            simulados_integros: 0,
-            total_fraudes: 0,
-            taxa_disciplina: 100,
-            meta_atingida: false,
-            isCurrentUser: att.usuario_id === profile?.id,
-            badge: 'Focado'
-          }
-          userMap.set(att.usuario_id, u)
-        }
+        // Só conta tentativas de quem está no ranking (alunos)
+        const u = userMap.get(att.usuario_id)
+        if (!u) return
 
         u.total_simulados_mes += 1
         const isIntegro = !att.suspeita_fraude && (att.trocas_de_aba || 0) <= 2
@@ -182,74 +163,6 @@ export default function Dashboard() {
           badge
         }
       })
-
-      // Se houver poucos alunos no banco local, adiciona concorrentes virtuais para enriquecer o ambiente competitivo
-      if (list.length < 5) {
-        const demoPeers = [
-          {
-            id: 'peer-1',
-            nome: 'Camila Rocha (Polícia Federal)',
-            nivel: 8,
-            moedas: 1450,
-            xp_mensal: 2890,
-            total_simulados_mes: 15,
-            simulados_integros: 15,
-            taxa_disciplina: 100,
-            total_fraudes: 0,
-            meta_atingida: true,
-            isCurrentUser: false,
-            badge: 'Mestre Disciplinado 🛡️'
-          },
-          {
-            id: 'peer-2',
-            nome: 'Lucas Mendonça (Receita Federal)',
-            nivel: 7,
-            moedas: 1120,
-            xp_mensal: 2540,
-            total_simulados_mes: 13,
-            simulados_integros: 13,
-            taxa_disciplina: 100,
-            total_fraudes: 0,
-            meta_atingida: true,
-            isCurrentUser: false,
-            badge: 'Meta Cumprida 🎯'
-          },
-          {
-            id: 'peer-3',
-            nome: 'Beatriz Vasconcelos (Tribunais)',
-            nivel: 5,
-            moedas: 780,
-            xp_mensal: 1980,
-            total_simulados_mes: 11,
-            simulados_integros: 10,
-            taxa_disciplina: 91,
-            total_fraudes: 0,
-            meta_atingida: false,
-            isCurrentUser: false,
-            badge: 'Alta Constância ⚡'
-          },
-          {
-            id: 'peer-4',
-            nome: 'Rodrigo Alencar (Bacen)',
-            nivel: 4,
-            moedas: 520,
-            xp_mensal: 1520,
-            total_simulados_mes: 8,
-            simulados_integros: 8,
-            taxa_disciplina: 100,
-            total_fraudes: 0,
-            meta_atingida: false,
-            isCurrentUser: false,
-            badge: '100% Íntegro ⭐'
-          }
-        ]
-
-        demoPeers.forEach(dp => {
-          if (!list.find(x => x.id === dp.id)) {
-            list.push(dp)
-          }
-        })
-      }
 
       // Critério de Ordenação de Produtividade & Disciplina:
       // 1. Mais simulados íntegros (constância comprovada sem fraude)
@@ -286,7 +199,8 @@ export default function Dashboard() {
   }, [loadDashboardData, loadLeaderboardData])
 
   // CÁLCULO DA BARRA DE XP DO MÊS ATUAL
-  const monthlyXp = profile?.xp_mensal || (profile?.xp ? profile.xp % 2500 : 0)
+  // XP do mês só vale se for do mês atual (o banco zera na virada)
+  const monthlyXp = profile?.mes_ciclo_xp === mesAtual() ? (profile?.xp_mensal || 0) : 0
   const targetMonthlyXp = metaMensal.meta_xp || 2500
   const monthlyXpPercent = Math.min(100, Math.round((monthlyXp / targetMonthlyXp) * 100))
 
@@ -448,7 +362,7 @@ export default function Dashboard() {
                     </div>
                     <div>
                       <h3 className="font-bold text-white text-base">Meta Mensal de Estudos</h3>
-                      <span className="text-xs text-slate-400">{metaMensal.titulo || 'Ciclo de Outubro'}</span>
+                      <span className="text-xs text-slate-400">{metaMensal.titulo}</span>
                     </div>
                   </div>
                   <span className="text-xs font-mono font-bold text-yellow-400">
@@ -623,7 +537,7 @@ export default function Dashboard() {
               <div className="space-y-1.5 max-w-2xl">
                 <div className="inline-flex items-center gap-2 px-3 py-0.5 rounded-full bg-yellow-500/15 border border-yellow-500/30 text-yellow-300 text-xs font-bold">
                   <Crown className="w-3.5 h-3.5 text-yellow-400" />
-                  <span>Leaderboard Oficial • {metaMensal.titulo || 'Ciclo de Outubro'}</span>
+                  <span>Leaderboard Oficial • {metaMensal.titulo}</span>
                 </div>
                 <h2 className="text-xl sm:text-2xl font-black text-white">
                   Premiação por Constância e Integridade Antifraude
