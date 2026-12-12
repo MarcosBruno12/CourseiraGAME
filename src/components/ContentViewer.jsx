@@ -49,26 +49,9 @@ export default function ContentViewer({ simuladoId, conteudoId }) {
     setCompleting(true)
 
     try {
-      // Upsert progress
-      await supabase.from('progresso_conteudo').upsert({
-        usuario_id: profile.id,
-        conteudo_id: conteudoId,
-        simulado_id: simuladoId,
-        status: 'completed',
-        completed_at: new Date().toISOString(),
-        xp_recebido: conteudo.xp_recompensa || 20,
-        moedas_recebidas: conteudo.moedas_recompensa || 10,
-        recompensa_concedida: true
-      }, { onConflict: 'usuario_id,conteudo_id' })
-
-      // Give rewards
-      if (conteudo.recompensa_ativa) {
-        await supabase.from('profiles').update({
-          moedas: profile.moedas + (conteudo.moedas_recompensa || 10),
-          xp: profile.xp + (conteudo.xp_recompensa || 20),
-          atualizado_em: new Date().toISOString()
-        }).eq('id', profile.id)
-      }
+      // O banco marca o conteúdo como concluído e paga a recompensa uma vez só
+      const { error } = await supabase.rpc('concluir_conteudo', { p_conteudo_id: conteudoId })
+      if (error) throw error
 
       setCompleted(true)
       await refreshProfile()

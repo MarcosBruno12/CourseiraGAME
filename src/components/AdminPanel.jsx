@@ -10,6 +10,7 @@ import {
 import { processGabaritoImage } from '../lib/ocrService'
 import { uploadPdfProva, removerPdfProva, textoValidadePdf } from '../lib/pdfStorage'
 import { gerenciarUsuarios } from '../lib/contas'
+import { juntarGabarito } from '../lib/gabarito'
 
 export default function AdminPanel() {
   const { profile, navigate, refreshProfile } = useApp()
@@ -123,7 +124,7 @@ export default function AdminPanel() {
       if (tab === 'simulados') {
         const { data } = await supabase
           .from('simulados')
-          .select('*, questoes(id, numero_questao, resposta_correta)')
+          .select('*, questoes(id, numero_questao)')
           .order('created_at', { ascending: false })
         setSimulados(data || [])
       } else if (tab === 'usuarios') {
@@ -206,10 +207,7 @@ export default function AdminPanel() {
     try {
       setLoading(true)
       const { data: qs, error } = await supabase
-        .from('questoes')
-        .select('*')
-        .eq('simulado_id', sim.id)
-        .order('numero_questao', { ascending: true })
+        .rpc('questoes_admin', { p_simulado_id: sim.id })
 
       if (error) throw error
 
@@ -255,16 +253,9 @@ export default function AdminPanel() {
 
   const openViewGabarito = async (sim) => {
     try {
-      let qs = sim.questoes
-      if (!qs || qs.length === 0) {
-        const { data } = await supabase
-          .from('questoes')
-          .select('*')
-          .eq('simulado_id', sim.id)
-          .order('numero_questao', { ascending: true })
-        qs = data || []
-      }
-      setViewGabaritoSimulado({ sim, questoes: qs })
+      const { data, error } = await supabase.rpc('questoes_admin', { p_simulado_id: sim.id })
+      if (error) throw error
+      setViewGabaritoSimulado({ sim, questoes: data || [] })
     } catch (err) {
       console.error('Erro ao abrir gabarito:', err)
     }
@@ -656,10 +647,10 @@ export default function AdminPanel() {
     try {
       const { data } = await supabase
         .from('respostas_tentativa')
-        .select('*, questoes(numero_questao, resposta_correta, enunciado)')
+        .select('*, questoes(numero_questao, enunciado)')
         .eq('tentativa_id', attempt.id)
         .order('numero_questao', { ascending: true })
-      setAttemptAnswers(data || [])
+      setAttemptAnswers(await juntarGabarito(data || [], attempt.simulado_id))
     } catch (err) {
       console.error('Erro ao buscar respostas da tentativa:', err)
     }

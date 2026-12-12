@@ -37,8 +37,10 @@ export default function SimuladosList() {
 
         if (atts) {
           atts.forEach(a => {
-            // Guarda a última tentativa de cada simulado
-            if (!attemptsMap[a.simulado_id]) {
+            // Guarda a última tentativa de cada simulado, preferindo a concluída
+            // (tentativas não terminadas não contam como prova feita)
+            const atual = attemptsMap[a.simulado_id]
+            if (!atual || (atual.status !== 'completed' && a.status === 'completed')) {
               attemptsMap[a.simulado_id] = a
             }
           })
@@ -72,22 +74,14 @@ export default function SimuladosList() {
         return
       }
 
-      // 2. Cria nova tentativa
-      const { data: newAttempt, error: createErr } = await supabase
-        .from('tentativas_simulado')
-        .insert({
-          usuario_id: profile.id,
-          simulado_id: sim.id,
-          status: 'in_progress',
-          total_questoes: sim.total_questoes || sim.questoes?.length || 0,
-          started_at: new Date().toISOString()
-        })
-        .select()
-        .single()
+      // 2. Cria a tentativa pelo banco, que aplica a regra de 1 tentativa
+      //    (ou a liberação do admin) mesmo que alguém pule esta tela
+      const { data: newAttemptId, error: createErr } = await supabase
+        .rpc('iniciar_simulado', { p_simulado_id: sim.id })
 
       if (createErr) throw createErr
 
-      navigate('exam', { simuladoId: sim.id, attemptId: newAttempt.id })
+      navigate('exam', { simuladoId: sim.id, attemptId: newAttemptId })
     } catch (err) {
       console.error('Erro ao iniciar:', err)
       setError(err.message || 'Erro ao inicializar o simulado.')

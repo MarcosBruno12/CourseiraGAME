@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../lib/supabase'
+import { juntarGabarito } from '../lib/gabarito'
 import { useApp } from '../App'
 import { 
   Trophy, CheckCircle2, XCircle, Clock, ShieldAlert, 
@@ -31,12 +32,13 @@ export default function ExamResults({ attemptId }) {
 
       const { data: ans, error: ansErr } = await supabase
         .from('respostas_tentativa')
-        .select('*, questoes(numero_questao, resposta_correta, enunciado)')
+        .select('*, questoes(numero_questao, enunciado)')
         .eq('tentativa_id', attemptId)
         .order('numero_questao', { ascending: true })
 
+      if (ansErr) throw ansErr
       setAttempt(att)
-      setDetailedAnswers(ans || [])
+      setDetailedAnswers(await juntarGabarito(ans || [], att?.simulado_id))
     } catch (err) {
       console.error('Erro ao carregar resultados:', err)
     } finally {

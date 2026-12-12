@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { supabase } from '../lib/supabase'
 import { useApp } from '../App'
-import { calculateExamScoreAndRewards } from '../lib/gamificationService'
 import { 
   Clock, ShieldAlert, AlertTriangle, CheckCircle2, Bookmark, 
   ChevronLeft, ChevronRight, FileText, Send, Eye, EyeOff,
@@ -522,139 +521,28 @@ export default function ExamScreen({ simuladoId, attemptId }) {
         }
       })
 
-      // 1. TENTA SUBMISSÃO ZERO-TRUST VIA RPC SEGURA NO POSTGRESQL
-      let serverProcessed = false
-      if (attemptId && profile?.id) {
-        try {
-          const { data: rpcRes, error: rpcErr } = await supabase.rpc('finalizar_simulado_seguro', {
-            p_attempt_id: attemptId,
-            p_user_id: profile.id,
-            p_respostas: rawAnswersPayload.filter(r => r.questao_id !== null),
-            p_tempo_total: totalTimeElapsed,
-            p_trocas_de_aba: blurCountRef.current,
-            p_logs_antifraude: blurLogsRef.current
-          })
-
-          if (!rpcErr && rpcRes?.success) {
-            serverProcessed = true
-          } else if (rpcErr) {
-            console.warn('RPC finalizar_simulado_seguro retornou erro, usando fallback seguro:', rpcErr)
-          }
-        } catch (e) {
-          console.warn('Exceção ao chamar RPC finalizar_simulado_seguro:', e)
+      // Modo de teste do admin (sem tentativa): nada é corrigido nem salvo
+      if (!attemptId || !profile?.id) {
+        localStorage.removeItem(`simulado_draft_${attemptId || simuladoId}`)
+        if (typeof document !== 'undefined' && document.fullscreenElement) {
+          await document.exitFullscreen().catch(() => {})
         }
+        navigate(profile?.role === 'admin' ? 'admin' : 'simulados')
+        return
       }
 
-      // 2. FALLBACK RESILIENTE SE A RPC NÃO PROCESSOU (COMPATIBILIDADE GARANTIDA)
-      if (!serverProcessed) {
-        // Consulta o gabarito oficial EXCLUSIVAMENTE agora no envio final
-        const { data: officialKeys } = await supabase
-          .from('questoes')
-          .select('id, resposta_correta')
-          .eq('simulado_id', simuladoId)
-
-        const keysMap = new Map((officialKeys || []).map(k => [k.id, k.resposta_correta]))
-
-        const answersEvaluation = {}
-        questionsRef.current.forEach(q => {
-          const studentAns = answers[q.id]
-          const hasSelected = studentAns && studentAns.selected !== null && studentAns.selected !== undefined
-          const correctAns = keysMap.get(q.id)
-          const isCorrect = hasSelected && correctAns !== undefined && studentAns.selected === correctAns
-          const timeSpent = questionTimesRef.current[q.id] || 0
-
-          answersEvaluation[q.id] = {
-            selected: hasSelected ? studentAns.selected : null,
-            correct: isCorrect,
-            timeSpentSeconds: timeSpent
-          }
-        })
-
-        const calculation = calculateExamScoreAndRewards({
-          simulado,
-          questions: questionsRef.current,
-          answers: answersEvaluation,
-          blurCount: blurCountRef.current,
-          totalExamTimeSeconds: totalTimeElapsed
-        })
-
-        if (attemptId) {
-          const respostasPayload = calculation.detailedQuestionsResult.map(res => {
-            const qIdStr = String(res.questaoId || '')
-            return {
-              tentativa_id: attemptId,
-              questao_id: qIdStr.startsWith('auto-') || qIdStr.startsWith('extra-') ? null : res.questaoId,
-              usuario_id: profile?.id,
-              numero_questao: res.numeroQuestao,
-              alternativa_selecionada: res.alternativaMarcada,
-              correta: res.correta,
-              tempo_gasto_segundos: res.tempoGastoSegundos,
-              suspeita_chute_rapido: res.suspeitaChuteRapido,
-              answered_at: new Date().toISOString()
-            }
-          }).filter(r => r.questao_id !== null && r.usuario_id)
-
-          if (respostasPayload.length > 0) {
-            try {
-              const { error: respErr } = await supabase
-                .from('respostas_tentativa')
-                .upsert(respostasPayload, { onConflict: 'tentativa_id,questao_id' })
-              if (respErr) console.warn('Aviso ao salvar respostas individuais:', respErr)
-            } catch (e) {
-              console.warn('Exceção ao salvar respostas individuais:', e)
-            }
-          }
-
-          try {
-            const { error: attUpErr } = await supabase
-              .from('tentativas_simulado')
-              .update({
-                acertos: calculation.correctCount,
-                total_questoes: calculation.totalQuestions,
-                tempo_gasto_segundos: totalTimeElapsed,
-                pontuacao_base_total: calculation.rawCoinsEarned,
-                penalidade_tempo_rapido: calculation.penaltyFastAnswersCoins,
-                bonus_tempo: calculation.completionBonusCoins,
-                trocas_de_aba: blurCountRef.current,
-                suspeita_fraude: calculation.isSuspicious,
-                moedas_ganhas: calculation.finalCoins,
-                xp_ganho: calculation.finalXp,
-                status: 'completed',
-                logs_antifraude: blurLogsRef.current,
-                concluido_em: new Date().toISOString()
-              })
-              .eq('id', attemptId)
-            if (attUpErr) console.warn('Aviso ao atualizar tentativa:', attUpErr)
-          } catch (e) {
-            console.warn('Exceção ao atualizar tentativa:', e)
-          }
-
-          try {
-            const { error: rpcErr } = await supabase.rpc('process_exam_rewards', {
-              p_attempt_id: attemptId,
-              p_user_id: profile?.id,
-              p_coins: calculation.finalCoins,
-              p_xp: calculation.finalXp
-            })
-            if (rpcErr) throw rpcErr
-          } catch (rpcErr) {
-            console.warn('RPC process_exam_rewards falhou ou não existe, atualizando profile:', rpcErr)
-            if (profile?.id) {
-              try {
-                await supabase
-                  .from('profiles')
-                  .update({
-                    moedas: (profile.moedas || 0) + calculation.finalCoins,
-                    xp: (profile.xp || 0) + calculation.finalXp,
-                    xp_mensal: (profile.xp_mensal || 0) + calculation.finalXp,
-                    atualizado_em: new Date().toISOString()
-                  })
-                  .eq('id', profile.id)
-              } catch (_) {}
-            }
-          }
-        }
-      }
+      // Correção feita só pelo banco: confere o gabarito, calcula e credita
+      // moedas/XP. O navegador não calcula nem grava nada disso.
+      const { data: rpcRes, error: rpcErr } = await supabase.rpc('finalizar_simulado_seguro', {
+        p_attempt_id: attemptId,
+        p_user_id: profile.id,
+        p_respostas: rawAnswersPayload.filter(r => r.questao_id !== null),
+        p_tempo_total: totalTimeElapsed,
+        p_trocas_de_aba: blurCountRef.current,
+        p_logs_antifraude: blurLogsRef.current
+      })
+      if (rpcErr) throw rpcErr
+      if (!rpcRes?.success) throw new Error(rpcRes?.error || 'Não foi possível corrigir a prova.')
 
       // Limpa com segurança o rascunho salvo localmente
       const draftKey = `simulado_draft_${attemptId || simuladoId}`
@@ -667,11 +555,11 @@ export default function ExamScreen({ simuladoId, attemptId }) {
       navigate('results', { attemptId })
     } catch (err) {
       console.error('Erro na submissão da prova:', err)
-      alert('Atenção: Não foi possível sincronizar sua prova com o servidor neste momento. Suas respostas continuam protegidas no rascunho local deste aparelho. Verifique sua conexão e tente finalizar novamente.')
+      alert('Atenção: Não foi possível sincronizar sua prova com o servidor neste momento. Suas respostas continuam protegidas no rascunho local deste aparelho. Verifique sua conexão e tente finalizar novamente.' + (err?.message ? `\n\nDetalhe: ${err.message}` : ''))
       isSubmittingRef.current = false
       setSubmitting(false)
     }
-  }, [submitting, answers, attemptId, simuladoId, profile?.id, profile?.moedas, profile?.xp, profile?.xp_mensal, simulado, timeLeft, navigate, refreshProfile])
+  }, [submitting, answers, attemptId, simuladoId, profile?.id, profile?.role, timeLeft, navigate, refreshProfile])
 
   // Vincula a referência do handleFinalSubmit para chamadas pelo timer
   useEffect(() => {
